@@ -164,8 +164,8 @@ textarea:focus,input:focus,select:focus{border-color:#8ba5c4;box-shadow:0 0 0 3p
 <body>
 <div class="app">
   <aside class="panel">
-    <h1>BD Newsletter Studio <small class="version-badge">V3.9</small></h1>
-    <div class="sub">PDF 한 번으로 뉴스레터 구조를 읽고, 내용·이미지·링크를 점검한 뒤 파트너센터용 HTML까지 만드는 작업용 툴입니다. V3.9은 파트너센터 표 테두리 강제 스타일과 이미지 선명도를 보정합니다.</div>
+    <h1>BD Newsletter Studio <small class="version-badge">V4.0</small></h1>
+    <div class="sub">PDF 한 번으로 뉴스레터 구조를 읽고, 내용·이미지·링크를 점검한 뒤 파트너센터용 HTML까지 만드는 작업용 툴입니다. V4.0은 호마다 달라지는 배치·카드 수·이미지 수를 원본 레이아웃 기준으로 자동 호환하고 PDF 링크 위치까지 유지합니다.</div>
 
     <div class="section">
       <h2><span class="step-no">01</span> PDF 불러오기</h2>
@@ -188,6 +188,10 @@ textarea:focus,input:focus,select:focus{border-color:#8ba5c4;box-shadow:0 0 0 3p
         <button id="autoBuildBtn" class="green" style="flex:1">섹션 자동 구성</button>
         <button id="mapBtn" class="ghost">매핑 점검</button>
       </div>
+      <label style="display:flex;align-items:flex-start;gap:8px;margin-top:10px;padding:10px 11px;border:1px solid #dfe5ec;border-radius:11px;background:#f8fafc;cursor:pointer">
+        <input id="safeMode" type="checkbox" checked style="width:auto;margin-top:2px">
+        <span style="font-size:11px;line-height:1.5;color:#596273"><b style="color:#26313f">원본 호환 모드</b><br>호마다 카드 수·배치가 달라도 섹션을 통째로 보존하고 PDF 링크 위치를 그대로 살립니다.</span>
+      </label>
       <div id="buildStatus" class="status">PDF 분석 후 섹션을 구성합니다.</div>
     </div>
 
@@ -347,6 +351,21 @@ function inferredIssueSnapshot(issues){
   const links=issues.map(x=>({title:x.title||"이슈",url:x.url||""})).filter(x=>x.url);
   return {key:"issue-original",type:"issue",snapshot:true,includesHeader:true,kicker:"ORIGINAL ISSUE",title:"TEAM - BD ISSUE 원본",body:"",crop,image:cropCanvasData(crop),url:links[0]?.url||"",links,fit:"contain"};
 }
+function sectionLinksForCrop(crop){
+  const [x,y,w,h]=String(crop||"0,0,100,100").split(",").map(Number);
+  const out=[];
+  annotations.forEach(a=>{
+    if(!a.nrect||!a.url)return;
+    const ax=a.nrect.x,ay=a.nrect.y,aw=a.nrect.w,ah=a.nrect.h;
+    const ix=Math.max(x,ax),iy=Math.max(y,ay),ir=Math.min(x+w,ax+aw),ib=Math.min(y+h,ay+ah);
+    if(ir<=ix||ib<=iy)return;
+    const left=(ix-x)/w*100,top=(iy-y)/h*100,width=(ir-ix)/w*100,height=(ib-iy)/h*100;
+    if(width<.15||height<.15)return;
+    out.push({url:a.url,left,top,width,height,title:clean(a.title||a.contents||"")});
+  });
+  return out;
+}
+
 function createOriginalSections(){
   const rows=[];
   textItems.forEach(it=>{
@@ -355,23 +374,29 @@ function createOriginalSections(){
   });
   rows.forEach(r=>r.text=joinPdfItems(r.items));
   const canvas=$("#pdfCanvas");
-  const topPct=text=>{
-    const r=rows.find(x=>squash(x.text).includes(squash(text)));
+  const topPct=(...needles)=>{
+    const r=rows.find(x=>needles.some(text=>squash(x.text).includes(squash(text))));
     return r?Math.max(0,100-(r.y*8/canvas.height*100)-.8):null;
   };
-  const brandY=topPct("이달의 신규 브랜드 소개");
-  const trendY=topPct("트렌드 키워드를 통한 신규 셀러 입점");
-  if(brandY==null||trendY==null)return false;
+
+  const issueY=topPct("TEAM - BD ISSUE","TEAM-BD ISSUE");
+  const brandY=topPct("이달의 신규 브랜드 소개","이달의신규브랜드소개");
+  const trendY=topPct("트렌드 키워드를 통한 신규 셀러 입점","트렌드키워드를통한신규셀러입점");
+  if(brandY==null||trendY==null||trendY<=brandY)return false;
+
   const footerRow=rows.find(x=>squash(x.text).includes("BusinessDevelopment팀은"));
-  const footerY=footerRow?Math.min(100,100-(footerRow.y*6/canvas.height*100)+1):98.5;
+  const footerY=footerRow?Math.min(100,100-(footerRow.y*8/canvas.height*100)+1.2):99.2;
+  const sectionStart=0; // 상단 날짜/타이틀까지 원본 그대로 포함
   const defs=[
-    ["issue","TEAM - BD ISSUE",0,brandY],
+    ["issue","상단 + TEAM - BD ISSUE",sectionStart,brandY],
     ["brand","이달의 신규 브랜드 소개",brandY,trendY],
-    ["trend","트렌드 키워드를 통한 신규 셀러 입점",trendY,footerY]
+    ["trend","트렌드 키워드를 통한 신규 셀러 입점",trendY,Math.max(trendY+2,footerY)]
   ];
+
   SECTIONS=defs.map(([key,title,y1,y2])=>{
-    const crop="2.2,"+Math.max(0,y1)+",95.6,"+Math.max(1,y2-y1);
-    return {key,title,type:"section",crop,image:cropCanvasData(crop),url:""};
+    const yy1=Math.max(0,y1),yy2=Math.min(100,Math.max(y1+1,y2));
+    const crop=`2.2,${yy1},95.6,${Math.max(1,yy2-yy1)}`;
+    return {key,title,type:"section",crop,image:cropCanvasData(crop),links:sectionLinksForCrop(crop)};
   });
   SECTION_MODE=true;DATA={issues:[],brands:[],trends:[]};return true;
 }
@@ -510,6 +535,7 @@ function autoParseText(text){
   const normalized=text.replace(/\n+/g,"\n");
   const compact=squash(normalized);
   detectDateIssue(normalized);
+  if($("#safeMode")?.checked && createOriginalSections()) return DATA;
   const presetNo=parseInt($("#issueNo").value,10);
   const preset=presetData(presetNo);
   if(preset){
@@ -647,7 +673,11 @@ function renderPreview(){
   $("#emptyPreview").classList.add("hidden");
   $("#newsletterPreview").classList.remove("hidden");
   if(SECTION_MODE&&SECTIONS.length){
-    $("#newsletterPreview").innerHTML='<div class="news" style="padding:0">'+SECTIONS.map(s=>'<img src="'+s.image+'" alt="'+esc(s.title)+'" style="display:block;width:100%;height:auto;margin:0">').join("")+'</div>';
+    const sectionHtml=SECTIONS.map(s=>{
+      const links=(s.links||[]).map((l,i)=>`<a href="${esc(l.url)}" target="_blank" rel="noopener" aria-label="${esc(l.title||(`${s.title} 링크 ${i+1}`))}" style="position:absolute;left:${l.left}%;top:${l.top}%;width:${l.width}%;height:${l.height}%;display:block;z-index:2;text-decoration:none;background:rgba(255,255,255,.001)"></a>`).join("");
+      return `<div style="position:relative;width:100%;margin:0;padding:0"><img src="${s.hostedImage||s.image}" alt="${esc(s.title)}" style="display:block;width:100%;height:auto;margin:0">${links}</div>`;
+    }).join("");
+    $("#newsletterPreview").innerHTML='<div class="news" style="padding:0">'+sectionHtml+'</div>';
     return;
   }
   const title=$("#reportTitle").value||"Weekly New Brand News";
@@ -690,7 +720,8 @@ function renderPreview(){
 function renderEditors(){
   const host=$("#contentEditors");host.innerHTML="";
   if(SECTION_MODE){
-    host.innerHTML='<div class="status">자유 배치형 PDF로 감지되어 이슈·브랜드·트렌드 섹션을 원본 디자인 그대로 사용합니다.</div>';
+    const linkCount=SECTIONS.reduce((n,s)=>n+(s.links?.length||0),0);
+    host.innerHTML=`<div class="status"><b>원본 호환 모드 적용 중</b><br>호별 레이아웃을 재조립하지 않고 원본 디자인을 3개 섹션으로 보존합니다.<br>PDF 클릭 링크 ${linkCount}개도 위치 그대로 유지됩니다.<br><span class="helper">개별 카드 편집이 필요할 때만 위의 ‘원본 호환 모드’를 해제하고 다시 자동 구성하세요.</span></div>`;
     return;
   }
   const groups=[["이슈","issue",DATA.issues],["신규 브랜드","brand",DATA.brands],["트렌드","trend",DATA.trends]];
@@ -759,7 +790,8 @@ function handleEdit(e){
 
 function mapStatus(){
   if(SECTION_MODE){
-    $("#buildStatus").innerHTML='원본 레이아웃 자동 감지 · 이슈/브랜드/트렌드 3개 섹션<br><span class="map-ok">이미지: PDF 디자인 전체 보존</span><br><span class="helper">자유 배치형 콘텐츠는 개별 요소를 자르지 않고 섹션 전체를 고화질로 사용합니다.</span>';
+    const linkCount=SECTIONS.reduce((n,s)=>n+(s.links?.length||0),0);
+    $("#buildStatus").innerHTML=`원본 호환 모드 · 상단/이슈 + 브랜드 + 트렌드 3개 섹션<br><span class="map-ok">레이아웃: PDF 원본 전체 보존</span> · <span class="map-ok">클릭 링크 ${linkCount}개 유지</span><br><span class="helper">카드 개수·열 수·이미지 수·표 포함 여부가 달라도 섹션 경계와 PDF 링크 좌표를 기준으로 처리합니다.</span>`;
     return;
   }
   let missing=0,total=0;
@@ -769,8 +801,11 @@ function mapStatus(){
 
 function buildHtml(){
   if(SECTION_MODE&&SECTIONS.length){
-    const imgs=SECTIONS.map(s=>'<img src="'+esc(s.hostedImage||s.image)+'" alt="'+esc(s.title)+'" width="1000" style="display:block!important;width:100%!important;max-width:1000px!important;height:auto!important;margin:0!important">').join("");
-    return '<div style="width:100%;max-width:1000px;margin:0 auto;background:#fff">'+imgs+'</div><p><br></p>';
+    const blocks=SECTIONS.map(s=>{
+      const overlays=(s.links||[]).map((l,i)=>`<a href="${esc(l.url)}" target="_blank" rel="noopener" aria-label="${esc(l.title||(`${s.title} 링크 ${i+1}`))}" style="position:absolute!important;left:${l.left}%!important;top:${l.top}%!important;width:${l.width}%!important;height:${l.height}%!important;display:block!important;z-index:5!important;text-decoration:none!important;background:rgba(255,255,255,.001)!important"></a>`).join("");
+      return `<div style="position:relative!important;width:100%!important;max-width:1000px!important;margin:0!important;padding:0!important;line-height:0!important"><img src="${esc(s.hostedImage||s.image)}" alt="${esc(s.title)}" width="1000" style="display:block!important;width:100%!important;max-width:1000px!important;height:auto!important;margin:0!important;border:0!important;outline:0!important">${overlays}</div>`;
+    }).join("");
+    return '<div style="width:100%;max-width:1000px;margin:0 auto;background:#fff">'+blocks+'</div><p><br></p>';
   }
   const logo=clean($("#logoUrl").value)||DEFAULT_LOGO_URL;
   const font="'Gmarket Sans',GmarketSans,Pretendard,Apple SD Gothic Neo,Malgun Gothic,Arial,sans-serif";
@@ -953,6 +988,12 @@ $("#parsePdfBtn").onclick=async()=>{
 };
 $("#autoBuildBtn").onclick=()=>{ if(!textItems.length){alert("먼저 PDF 자동 분석을 눌러주세요.");return} const text=linesFromItems(textItems).join("\n");autoParseText(text);renderEditors();renderPreview();mapStatus(); };
 $("#mapBtn").onclick=()=>mapStatus();
+$("#safeMode").addEventListener("change",()=>{
+  if(!textItems.length)return;
+  const text=linesFromItems(textItems).join("\n");
+  SECTION_MODE=false;SECTIONS=[];DATA={issues:[],brands:[],trends:[]};
+  autoParseText(text);renderEditors();renderPreview();mapStatus();
+});
 $("#resetBtn").onclick=()=>{selectedPdf=null;pdfDoc=null;pageImage="";textItems=[];textStyles={};PDF_STYLE_RUNS=[];annotations=[];SECTION_MODE=false;SECTIONS=[];DATA={issues:[],brands:[],trends:[]};$("#pdfFile").value="";$("#pdfStatus").textContent="PDF를 넣어주세요.";$("#rawPreview").classList.add("hidden");$("#contentEditors").innerHTML="";$("#newsletterPreview").classList.add("hidden");$("#emptyPreview").classList.remove("hidden");$("#buildStatus").textContent="PDF 분석 후 섹션을 구성합니다.";today();$("#issueNo").value="";};
 ["reportTitle","issueDate","issueNo","introText"].forEach(id=>$("#"+id).addEventListener("input",()=>{if(DATA.issues.length||DATA.brands.length||DATA.trends.length)renderPreview()}));
 
@@ -960,8 +1001,8 @@ $("#addIssue").onclick=()=>{DATA.issues.push({key:"issue-"+Date.now(),type:"issu
 $("#addBrand").onclick=()=>{DATA.brands.push({key:"brand-"+Date.now(),name:"새 브랜드",copy:"한 줄 카피",image:pageImage,crop:"0,0,100,100",url:""});renderEditors();renderPreview()};
 $("#addTrend").onclick=()=>{DATA.trends.push({key:"trend-"+Date.now(),title:"새 트렌드",highlight:"# 키워드",body:"내용을 입력하세요.",image:pageImage,crop:"0,0,100,100",url:""});renderEditors();renderPreview()};
 
-$("#saveWork").onclick=()=>{localStorage.setItem("bdNewsletterStudio",JSON.stringify({DATA,meta:{date:$("#issueDate").value,no:$("#issueNo").value,title:$("#reportTitle").value,intro:$("#introText").value}}));localStorage.setItem("bdNewsletterLogoUrl",$("#logoUrl").value);$("#buildStatus").textContent="현재 작업을 이 브라우저에 저장했습니다."};
-$("#loadWork").onclick=()=>{const raw=localStorage.getItem("bdNewsletterStudio");if(!raw)return alert("저장된 작업이 없습니다.");const s=JSON.parse(raw);DATA=s.DATA;$("#issueDate").value=s.meta.date;$("#issueNo").value=s.meta.no;$("#reportTitle").value=s.meta.title;$("#introText").value=s.meta.intro;$("#logoUrl").value=localStorage.getItem("bdNewsletterLogoUrl")||"";renderEditors();renderPreview();mapStatus()};
+$("#saveWork").onclick=()=>{localStorage.setItem("bdNewsletterStudio",JSON.stringify({DATA,SECTION_MODE,SECTIONS,safeMode:$("#safeMode")?.checked!==false,meta:{date:$("#issueDate").value,no:$("#issueNo").value,title:$("#reportTitle").value,intro:$("#introText").value}}));localStorage.setItem("bdNewsletterLogoUrl",$("#logoUrl").value);$("#buildStatus").textContent="현재 작업을 이 브라우저에 저장했습니다."};
+$("#loadWork").onclick=()=>{const raw=localStorage.getItem("bdNewsletterStudio");if(!raw)return alert("저장된 작업이 없습니다.");const s=JSON.parse(raw);DATA=s.DATA||{issues:[],brands:[],trends:[]};SECTION_MODE=!!s.SECTION_MODE;SECTIONS=s.SECTIONS||[];if($("#safeMode"))$("#safeMode").checked=s.safeMode!==false;$("#issueDate").value=s.meta.date;$("#issueNo").value=s.meta.no;$("#reportTitle").value=s.meta.title;$("#introText").value=s.meta.intro;$("#logoUrl").value=localStorage.getItem("bdNewsletterLogoUrl")||"";renderEditors();renderPreview();mapStatus()};
 $("#exportImages").onclick=async()=>{const btn=$("#exportImages"),old=btn.textContent;btn.disabled=true;btn.textContent="이미지 ZIP 만드는 중...";try{await exportImageZip()}catch(err){console.error(err);$("#publishStatus").textContent="ZIP 생성 실패: "+err.message}finally{btn.disabled=false;btn.textContent=old}};
 $("#partnerSource").addEventListener("input",()=>{const count=extractPartnerImageUrls($("#partnerSource").value).length;$("#publishStatus").textContent=`이미지 주소 ${count}개 감지`});
 $("#extractImages").onclick=()=>{if(!clean($("#partnerSource").value)){$("#partnerSource").focus();$("#publishStatus").textContent="② 파트너센터 코드 보기 HTML을 붙여넣어 주세요.";return}applyPartnerImages(true)};
